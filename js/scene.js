@@ -3,7 +3,7 @@
       and the wall runs a real A* search to wherever you click.
    2. "reel": every project is a pane of glass orbiting the A. Scroll turns it.
    3. "sea": the A turns above dark water, behind the contact heading.
-   Everything is modelled here in code. Needs three.min.js and shots.js. */
+   Everything is modelled here in code. Needs three.min.js. */
 (function () {
   'use strict';
   const T = window.THREE, { sin, cos, abs, min, max, PI, floor, round, exp } = Math;
@@ -34,6 +34,23 @@
     g.setAttribute('normal', new T.BufferAttribute(out, 3)); return g;
   }
 
+  /* Build all shaders side by side, so a first visit does not freeze. three asks about a program the moment it is made, and the browser would stop to finish it: hold that question back until all of them are ready. */
+  const pause = ms => new Promise(r => setTimeout(r, ms));
+  // Files the opening does not need come while it plays.
+  const had = {}, tail = (document.currentScript.src.match(/\?.*/) || [''])[0], more = f => had[f] = had[f] || new Promise((ok, no) => { const s = document.createElement('script'); s.src = `js/${f}.js${tail}`; s.onload = ok; s.onerror = () => no(new Error(f + '.js did not load')); document.head.append(s); });
+  function brew(R, roots, cam) {
+    const gl = R.getContext(), par = gl.getExtension('KHR_parallel_shader_compile'), about = gl.getProgramParameter, late = performance.now() + 8000; R.debug.checkShaderErrors = false;
+    if (par) try {
+      gl.getProgramParameter = (p, what) => { if (what === gl.ACTIVE_UNIFORMS) throw 0; return about.call(gl, p, what); };
+      const build = o => { const m = o.material, side = m && m.side; if (m) try { R.compile({ traverse: f => f(o), traverseVisible() {} }, cam); } catch (e) { if (e) throw e; m.side = side; } };
+      for (const s of roots) s.traverse(build);
+    } finally { delete gl.getProgramParameter; }
+    return (async () => {
+      while (par && performance.now() < late && R.info.programs.some(p => !gl.getProgramParameter(p.program, par.COMPLETION_STATUS_KHR))) await pause(16);
+      for (const p of R.info.programs) if (!gl.getProgramParameter(p.program, gl.LINK_STATUS)) console.error('Shader failed: ' + gl.getProgramInfoLog(p.program));
+    })();
+  }
+
   /* ---------- A* on a grid of tiles: the same search a game uses to walk a unit to where you click ---------- */
   const COLS = 48, ROWS = 30, TILE = 0.42;
   function search() {
@@ -60,7 +77,7 @@
   }
 
   function init(agents) {
-    const open = $('.open'), hero = $('.hero'), reel = $('.reel'), sea = $('.sea'), yard = $('.finale .wall'), page = $('main'), items = $$('.items li', reel); if (!T || !window.SHOTS || !reel) return null;
+    const open = $('.open'), hero = $('.hero'), reel = $('.reel'), sea = $('.sea'), yard = $('.finale .wall'), page = $('main'), items = $$('.items li', reel); if (!T || !reel) return null;
     const canvas = document.createElement('canvas'); canvas.className = 'scene'; canvas.setAttribute('aria-hidden', 'true');
     let R; try { R = new T.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }); if (!R.capabilities.isWebGL2) throw 0; } catch (e) { return null; }
     R.autoClear = false; const small = innerWidth < 760, N = items.length, pin = $('.pin', reel), pin0 = $('.pin', open), html = document.documentElement; html.classList.add('three');
@@ -73,9 +90,13 @@
     const bright = pass('uniform sampler2D t;uniform vec2 px;void main(){vec3 c=vec3(0.);for(int i=0;i<4;i++){vec2 o=vec2(i==0||i==2?-1.:1.,i<2?-1.:1.);c+=min(texture2D(t,vUv+o*px).rgb,vec3(6.));}c*=.25;float l=max(c.r,max(c.g,c.b));gl_FragColor=vec4(c*smoothstep(.85,1.9,l),1.);}', { t: { value: null }, px: { value: new T.Vector2() } });
     const blur = pass('uniform sampler2D t;uniform vec2 d;void main(){vec3 c=texture2D(t,vUv).rgb*.227;c+=(texture2D(t,vUv+d*1.38).rgb+texture2D(t,vUv-d*1.38).rgb)*.316;c+=(texture2D(t,vUv+d*3.23).rgb+texture2D(t,vUv-d*3.23).rgb)*.07;gl_FragColor=vec4(c,1.);}', { t: { value: null }, d: { value: new T.Vector2() } });
     const shafts = pass('uniform sampler2D t;uniform vec3 disc;uniform float len;void main(){vec2 d=vUv-disc.xy;vec3 s=vec3(0.);float w=1.,k=0.;for(int i=0;i<12;i++){s+=texture2D(t,disc.xy+d).rgb*w;k+=w;w*=.94;d*=len;}gl_FragColor=vec4(s/k*.8,1.);}', { t: { value: null }, disc: { value: new T.Vector3(0.5, 0.5, 0.2) }, len: { value: 0.9 } });
-    const final = pass(`uniform sampler2D t,g1,g2,g3;uniform float time,vel,open,ray,aspect,pop;uniform vec3 flare;uniform vec2 res;
-      void main(){vec2 q=vUv-.5;float r2=dot(q,q);vec2 o=q*(.0006+r2*.005)*(1.+min(abs(vel)*3.,4.));
-        vec3 c=vec3(texture2D(t,vUv+o).r,texture2D(t,vUv).g,texture2D(t,vUv-o).b);c+=texture2D(g1,vUv).rgb*.42+texture2D(g2,vUv).rgb*.5;
+    const final = pass(`uniform sampler2D t,g1,g2,g3;uniform float time,vel,open,ray,aspect,pop;uniform vec3 flare;uniform vec2 res;vec2 o;
+      // Stair steps on edges are smoothed along the edge. Bright light is pressed into 0..1 while averaging, or a glowing rim would stay hard.
+      vec3 dim(vec3 c){return c/(1.+max(c.r,max(c.g,c.b)));}vec3 tap(vec2 p){return dim(vec3(texture2D(t,p+o).r,texture2D(t,p).g,texture2D(t,p-o).b));}float lum(vec3 c){return sqrt(dot(c,vec3(.3,.59,.11)));}float at(vec2 p){return lum(dim(texture2D(t,p).rgb));}
+      void main(){vec2 q=vUv-.5,px=1./res;float r2=dot(q,q);o=q*(.0006+r2*.005)*(1.+min(abs(vel)*3.,4.));
+        vec3 c=tap(vUv);float a=at(vUv+vec2(-px.x,px.y)),b=at(vUv+px),e=at(vUv-px),f=at(vUv+vec2(px.x,-px.y)),k=lum(c),lo=min(k,min(min(a,b),min(e,f))),hi=max(k,max(max(a,b),max(e,f)));
+        if(hi-lo>max(.035,hi*.12)){vec2 d=vec2(e+f-a-b,a+e-b-f);d=clamp(d/(min(abs(d.x),abs(d.y))+max((a+b+e+f)*.03,.008)),-6.,6.)*px;vec3 n=.5*(tap(vUv-d*.1667)+tap(vUv+d*.1667)),w=n*.5+.25*(tap(vUv-d*.5)+tap(vUv+d*.5));float l=lum(w);c=l<lo||l>hi?n:w;}
+        c/=max(1.-max(c.r,max(c.g,c.b)),.004);c+=texture2D(g1,vUv).rgb*.42+texture2D(g2,vUv).rgb*.5;
         if(ray>0.){c*=1.+pop;c+=texture2D(g3,vUv).rgb*vec3(1.,.64,.42)*ray;vec2 d=(vUv-flare.xy)*vec2(aspect,1.);c+=flare.z*(vec3(1.,.36,.12)*exp(-abs(d.y)*95.)*exp(-abs(d.x)*1.35)+vec3(1.,.7,.46)*exp(-abs(d.y)*300.)*exp(-abs(d.x)*2.6)+vec3(1.,.6,.36)*exp(-dot(d,d)*22.)*.5);}
         c*=1.-r2*.75;c=max(c*open,vec3(.0018,.0015,.0021));c=mix(c,1.-exp(-c*1.15),smoothstep(.55,1.4,max(c.r,max(c.g,c.b))));c=pow(max(c,0.),vec3(1./2.2));
         c+=(hash(vUv*res*.7+fract(time)*61.)-.5)*.016;gl_FragColor=vec4(c,1.);}`, { t: { value: full.texture }, g1: { value: b1.texture }, g2: { value: b2.texture }, g3: { value: rays.texture }, ray: { value: 0 }, pop: { value: 0 }, flare: { value: new T.Vector3() }, aspect: u.aspect, time: u.time, vel: u.vel, open: { value: 1 }, res: u.res });
@@ -107,7 +128,7 @@
       const rail = (a, b, n, k) => { const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy), nx = -dy / l * 0.115, ny = dx / l * 0.115, at = (i, s) => { const q = i / n; return [a[0] + dx * q + nx * s, a[1] + dy * q + ny * s, 0.1 * (i % 2 ? 1 : -1) * s]; }; bar([a[0], a[1], 0], [b[0], b[1], 0], 0.02, k, k + l, 1); for (let i = 0; i <= n; i++) { bar(at(i, 1), at(i, -1), 0.007, k + l * i / n, k + l * i / n, 0); if (i < n) { bar(at(i, 1), at(i + 1, 1), 0.008, k + l * i / n, k + l * (i + 1) / n, 0); bar(at(i, -1), at(i + 1, -1), 0.008, k + l * i / n, k + l * (i + 1) / n, 0); bar(at(i, 1), at(i + 1, -1), 0.006, k + l * i / n, k + l * (i + 1) / n, 0); } for (const s of [1, -1]) { const [x, y, z] = at(i, s); bar([x, y - 0.024, z], [x, y + 0.024, z], 0.03, k + l * i / n, k + l * i / n, 2); } } };
       rail([-0.71, -1], [-0.13, 0.9], 9, 0); rail([0.71, -1], [0.13, 0.9], 9, 0); rail([-0.5, -0.44], [0.5, -0.44], 4, 0.6);
       const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(P, 3)); g.setAttribute('k', new T.Float32BufferAttribute(K, 1)); g.setAttribute('kind', new T.Float32BufferAttribute(F, 1));
-      return new T.Mesh(g, new T.ShaderMaterial({ side: T.DoubleSide, uniforms: life, vertexShader: 'attribute float k,kind;varying float vK,vF;void main(){vK=k;vF=kind;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'uniform float time,open,burst;uniform vec3 tint;varying float vK,vF;void main(){float p=pow(fract(vK*.55-time*.42),9.)+.6*pow(fract(vK*.55-time*.42+.45),14.),on=smoothstep(.2,1.1,burst-vK*.35);vec3 hot=mix(tint,vec3(1.,.82,.66),clamp(p*1.4,0.,1.));vec3 c=vF<.5?tint*.5+hot*p*2.2:vF<1.5?mix(tint,vec3(1.,.7,.5),.25)*1.5+hot*p*4.:tint*1.1+hot*p*4.;gl_FragColor=vec4(c*on*open,1.);}' }));
+      return new T.Mesh(g, new T.ShaderMaterial({ forceSinglePass: true, side: T.DoubleSide, uniforms: life, vertexShader: 'attribute float k,kind;varying float vK,vF;void main(){vK=k;vF=kind;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'uniform float time,open,burst;uniform vec3 tint;varying float vK,vF;void main(){float p=pow(fract(vK*.55-time*.42),9.)+.6*pow(fract(vK*.55-time*.42+.45),14.),on=smoothstep(.2,1.1,burst-vK*.35);vec3 hot=mix(tint,vec3(1.,.82,.66),clamp(p*1.4,0.,1.));vec3 c=vF<.5?tint*.5+hot*p*2.2:vF<1.5?mix(tint,vec3(1.,.7,.5),.25)*1.5+hot*p*4.:tint*1.1+hot*p*4.;gl_FragColor=vec4(c*on*open,1.);}' }));
     })();
 
     /* ---- the tiles around it: the wall lets a few of its own go, and they fall into orbit ---- */
@@ -143,7 +164,7 @@
       const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new T.Float32BufferAttribute(N, 3)); g.setAttribute('idx', new T.Float32BufferAttribute(I, 1)); g.setAttribute('rim', new T.Float32BufferAttribute(D, 1)); return g;
     })();
     const LOW = { value: -1.6 }, berth = new Float32Array(CUTS * 4), heat = new Float32Array(CUTS), order = new Float32Array(CUTS), sweep = { value: -9 };
-    const slices = echo => { const m = new T.Mesh(sliced, new T.ShaderMaterial({ side: T.DoubleSide, uniforms: { low: LOW, load: life.load, disc: shafts.uniforms.disc, day: air.day, seat: { value: berth }, heat: { value: heat }, sweep, bg: u.bg, res: u.res, aspect: u.aspect, time: u.time, tint: u.tint, cold: u.cold, open: u.open, burst: life.burst },
+    const slices = echo => { const m = new T.Mesh(sliced, new T.ShaderMaterial({ forceSinglePass: true, side: T.DoubleSide, uniforms: { low: LOW, load: life.load, disc: shafts.uniforms.disc, day: air.day, seat: { value: berth }, heat: { value: heat }, sweep, bg: u.bg, res: u.res, aspect: u.aspect, time: u.time, tint: u.tint, cold: u.cold, open: u.open, burst: life.burst },
       vertexShader: `attribute float idx,rim;uniform vec4 seat[${CUTS}];uniform float heat[${CUTS}];varying vec3 vN,vV,vP;varying float vR,vH,vG;void main(){int i=int(idx+.5);vec4 s=seat[i];vP=position;vR=rim;vH=heat[i];float c=cos(s.w),d=sin(s.w);vec3 p=vec3(position.x+.98-(idx+.5)*${CW.toFixed(5)},position.yz),n=normal;p=vec3(p.x*c+p.z*d,p.y,p.z*c-p.x*d)+s.xyz;n=vec3(n.x*c+n.z*d,n.y,n.z*c-n.x*d);vec4 m=modelViewMatrix*vec4(p,1.);vG=(modelMatrix*vec4(p,1.)).y;vN=normalMatrix*n;vV=-m.xyz;gl_Position=projectionMatrix*m;}`,
       fragmentShader: LIB + `varying vec3 vN,vV,vP;varying float vR,vH,vG;uniform sampler2D bg;uniform vec2 res;uniform float aspect,time,open,sweep,burst,low,day,load;uniform vec3 tint,cold,disc;
         void main(){if(vP.x<sweep${echo ? '||vG>low' : ''})discard;vec3 n=normalize(vN),V=normalize(vV);if(dot(n,V)<0.)n=-n;float cap=step(0.,vR);vec2 s=gl_FragCoord.xy/res,o=-n.xy*vec2(1./aspect,1.)*mix(.1,.07,cap);
@@ -210,7 +231,7 @@
       cuts.scale.setScalar(beltK); if (loading) cuts.rotation.set(0, -5.6 * Math.pow(1 - l, 2.7) + sin(time * 0.8) * 0.04 * (1 - l), 0); else cuts.quaternion.copy(crystal.quaternion); rings.scale.copy(cuts.scale); rings.rotation.copy(cuts.rotation);
       mirror.scale.set(beltK, -beltK, beltK); mirror.position.y = 2 * low; mirror.rotation.set(-cuts.rotation.x, cuts.rotation.y, -cuts.rotation.z);
     }
-    const crew = [core, belt, halo]; let loading = false, beltK = 1, chargedAt = -1; S.add(...crew);
+    const crew = [core, belt, halo]; let loading = false, film = false, beltK = 1, chargedAt = -1; S.add(...crew);
     /* The lattice sits exactly in the glass; the tiles keep their own slow turn around it. */
     function follow() { const p = crystal.parent; if (core.parent !== p) p.add(...crew); for (const m of crew) m.position.copy(crystal.position); core.quaternion.copy(crystal.quaternion); core.scale.copy(crystal.scale); if (mode !== 'open') { for (const m of [sun, cuts, mirror, veil, water, rings, embers, sparks]) m.visible = false; final.uniforms.ray.value = 0; crystal.material.uniforms.upto.value = 9; } core.visible = !loading; if (!loading) beltK = crystal.scale.y; belt.scale.setScalar(beltK); halo.scale.setScalar(beltK); halo.rotation.set(PI / 2 - 0.34, 0.3, 0); const on = mode === 'reel' ? 0 : 1; life.on.value = on; belt.visible = halo.visible = !!on; }
 
@@ -239,7 +260,7 @@
     /* ---- the way it found: a thread of light over the tiles, and a ring where it was sent ---- */
     const LONG = 1100, tg = new T.BufferGeometry(), tp = new Float32Array(LONG * 6), tn = new Float32Array(LONG * 6), idx = []; for (let i = 0; i < LONG - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } tg.setIndex(idx); tg.setAttribute('position', new T.BufferAttribute(tp, 3)); tg.setAttribute('off', new T.BufferAttribute(tn, 3)); tg.setDrawRange(0, 0);
     const bend = `vec3 onWall(vec2 p,float l){float a=p.x/${BEND.toFixed(1)},r=${BEND.toFixed(1)}-l;return vec3(sin(a)*r,p.y,${(BACK + BEND).toFixed(2)}-cos(a)*r);}`;
-    const thread = new T.Mesh(tg, new T.ShaderMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide, uniforms: { tint: u.tint, open: u.open, head: { value: 0 }, tail: { value: 0 }, span: { value: 1 }, dim: { value: 1 } }, vertexShader: bend + 'attribute vec3 off;varying float vT,vE;void main(){vT=position.z;vE=off.z;gl_Position=projectionMatrix*modelViewMatrix*vec4(onWall(position.xy+off.xy*.15,.62),1.);}',
+    const thread = new T.Mesh(tg, new T.ShaderMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending, forceSinglePass: true, side: T.DoubleSide, uniforms: { tint: u.tint, open: u.open, head: { value: 0 }, tail: { value: 0 }, span: { value: 1 }, dim: { value: 1 } }, vertexShader: bend + 'attribute vec3 off;varying float vT,vE;void main(){vT=position.z;vE=off.z;gl_Position=projectionMatrix*modelViewMatrix*vec4(onWall(position.xy+off.xy*.15,.62),1.);}',
       fragmentShader: 'uniform vec3 tint;uniform float open,head,tail,span,dim;varying float vT,vE;void main(){float a=step(vT,head)*smoothstep(tail-.01,tail+1.2,vT);float e=min(abs(vE),1.),core=smoothstep(.34,.12,e),halo=pow(1.-e,2.6);float tip=exp(-max(head-vT,0.)*1.1);gl_FragColor=vec4((vec3(1.,.9,.8)*core*(1.25+tip*1.5)+tint*halo*(.6+tip*.9))*a*open*dim,1.);}' })); thread.frustumCulled = false; thread.renderOrder = 2; S.add(thread);
     const ping = new T.Mesh(new T.PlaneGeometry(1, 1, 6, 1), new T.ShaderMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending, uniforms: { tint: u.tint, open: u.open, at: { value: new T.Vector2() }, t: { value: 9 } }, vertexShader: bend + 'uniform vec2 at;varying vec2 vP;void main(){vP=position.xy*2.;gl_Position=projectionMatrix*modelViewMatrix*vec4(onWall(at+position.xy*2.4,.64),1.);}', fragmentShader: 'uniform vec3 tint;uniform float open,t;varying vec2 vP;void main(){float l=length(vP),k=1.-exp(-t*3.2),r=smoothstep(.07,0.,abs(l-k*.85))*exp(-t*2.2),dot_=smoothstep(.09,.05,l)*exp(-t*.7);gl_FragColor=vec4((tint*1.4+.25)*(r+dot_)*open,1.);}' })); ping.frustumCulled = false; ping.renderOrder = 2; S.add(ping);
     star.found = cells => {
@@ -286,21 +307,21 @@
 
     /* ---- glass panes ---- */
     const glass = new T.PlaneGeometry(2.9, 1.8125, 28, 1), panes = items.map((li, i) => {
-      const im = new Image(), tex = new T.Texture(im); tex.encoding = T.sRGBEncoding; tex.anisotropy = 4; im.onload = () => { tex.needsUpdate = true; R.initTexture(tex); ask(); }; im.src = window.SHOTS[li.dataset.shot] || '';
-      const m = new T.Mesh(glass, new T.ShaderMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, uniforms: { map: { value: tex }, bg: u.bg2, res: u.res, time: u.time, vel: u.vel, open: u.open, cold: u.cold, tint: { value: lin(li.dataset.tint) }, on: { value: 0 }, hot: { value: 0 }, at: { value: new T.Vector2(0.5, 0.5) }, seed: { value: i * 3.7 } },
+      const tex = new T.Texture(); tex.encoding = T.sRGBEncoding; tex.anisotropy = 4;
+      const m = new T.Mesh(glass, new T.ShaderMaterial({ transparent: true, depthWrite: false, forceSinglePass: true, side: T.DoubleSide, uniforms: { map: { value: tex }, bg: u.bg2, res: u.res, time: u.time, vel: u.vel, open: u.open, cold: u.cold, tint: { value: lin(li.dataset.tint) }, on: { value: 0 }, has: { value: 0 }, hot: { value: 0 }, at: { value: new T.Vector2(0.5, 0.5) }, seed: { value: i * 3.7 } },
         vertexShader: 'varying vec2 vUv;varying vec3 vN,vV;void main(){vUv=uv;vec3 p=position;p.z-=p.x*p.x*.07;vec4 w=modelMatrix*vec4(p,1.);vN=normalize(mat3(modelMatrix)*vec3(p.x*.14,0.,1.));vV=cameraPosition-w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}',
-        fragmentShader: LIB + `varying vec2 vUv;varying vec3 vN,vV;uniform sampler2D map,bg;uniform vec2 res,at;uniform float time,vel,open,on,hot,seed;uniform vec3 tint,cold;
+        fragmentShader: LIB + `varying vec2 vUv;varying vec3 vN,vV;uniform sampler2D map,bg;uniform vec2 res,at;uniform float time,vel,open,on,has,hot,seed;uniform vec3 tint,cold;
           void main(){vec2 S=vec2(1.6,1.),p=(vUv-.5)*S,b=S*.5-.075;vec2 q=abs(p)-b;float sd=length(max(q,0.))+min(max(q.x,q.y),0.)-.075,aa=fwidth(sd)+1e-4;float A=1.-smoothstep(-aa,aa*.4,sd);if(A<.004)discard;
             vec3 V=normalize(vV),n=normalize(vN);bool behind=dot(n,V)<0.;if(behind)n=-n;float edge=smoothstep(-.062,-.002,sd),f=pow(1.-max(dot(n,V),0.),2.);
             vec2 s=gl_FragCoord.xy/res,wob=vec2(noise(vUv*5.+seed+time*.1),noise(vUv*5.+9.+seed-time*.08))-.5;vec2 md=(vUv-at)*S;float ring=length(md),w=hot*exp(-ring*5.)*sin(ring*34.-time*7.)*.012;
             vec2 bend=normalize(p+1e-4)*edge*-.05+wob*.018+w*1.4;vec3 r=vec3(0.);for(int i=0;i<6;i++){float a=float(i)*2.4+1.3;r+=min(texture2D(bg,s+bend+vec2(cos(a),sin(a))*(.003+.0018*float(i))).rgb,vec3(.55));}r/=6.;
             vec2 iv=vUv+normalize(md+1e-4)*w+wob*(1.-on)*.05;float row=floor(vUv.y*26.),g=step(.72,hash(vec2(row,floor(time*14.)+seed)))*clamp(abs(vel)*1.6-.12,0.,1.);iv.x+=(hash(vec2(row,seed+floor(time*14.)))-.5)*g*.16;if(behind)iv.x=1.-iv.x;
-            float sh=.0035+g*.02;vec3 img=vec3(texture2D(map,iv+vec2(sh*(1.-on),0.)).r,texture2D(map,iv).g,texture2D(map,iv-vec2(sh*(1.-on),0.)).b);float lum=dot(img,vec3(.3,.6,.1));
+            float sh=.0035+g*.02;vec3 img=has*vec3(texture2D(map,iv+vec2(sh*(1.-on),0.)).r,texture2D(map,iv).g,texture2D(map,iv-vec2(sh*(1.-on),0.)).b);float lum=dot(img,vec3(.3,.6,.1));
             vec3 dim=r*1.25+mix(vec3(lum),img,.35)*tint*.75+tint*.03,lit=img*mix(.92,.62,smoothstep(.35,1.,lum))+r*.3;vec3 c=mix(dim,lit,on);
             float sweep=smoothstep(.09,0.,abs(fract(vUv.x*.55+vUv.y*.3-time*.045+seed*.1)-.5));c+=(rainbow(vUv.x*.7+vUv.y*.5+f)*.5+tint*.5)*sweep*(.035+.035*(1.-on));
             float line=smoothstep(-.017,-.006,sd)*(1.-smoothstep(-.006,.001,sd));float lamp=.35+.65*pow(max(0.,sin(atan(p.y,p.x)+time*.35+seed)),2.);c+=mix(tint*1.5+.12,rainbow(vUv.x+vUv.y*.6+time*.05),.4)*(line*lamp*(1.+on*1.1)+edge*edge*.13);c+=tint*f*.16;
             if(behind)c*=.3;gl_FragColor=vec4(c*open,A*open);}` }));
-      m.userData.i = i; S.add(m); return m;
+      m.userData = { i, shot: li.dataset.shot, came: -1 }; S.add(m); return m;
     });
 
     /* ==================== The sea ==================== */
@@ -312,9 +333,12 @@
         vec3 r=s.y>H?texture2D(bg,clamp(s,0.,1.)).rgb:vec3(0.);float fr=mix(.92,.32,smoothstep(0.,H,d));vec3 c=r*fr+vec3(.001,.0012,.002);c+=tint*pow(max(h+.12,0.),4.)*1.6*exp(-pow((vUv.x-.5)*aspect,2.)*3.);c+=tint*exp(-d*70.)*exp(-pow((vUv.x-.5)*aspect,2.)*1.6)*.25;gl_FragColor=vec4(c,1.);}`), motes2 = dust(small ? 110 : 260, 4, 5, 0.5); surface.material.uniforms.disc = dusk; surface.material.uniforms.moon = { value: 9 }; W2.add(surface, motes2);
 
     /* ---------- size ---------- */
+    /* More rooms, each in a file of its own: the night arena (arena.js) and the A taken apart (parts.js). They are furnished once the page is open. */
+    const rooms = {}, hostOf = m => rooms[m] ? rooms[m].host : m === 'sea' ? sea : m === 'open' ? pin0 : m === 'end' ? yard : pin;
     let mode = '', far0 = 8, W = 1, H = 1, dpr = min(devicePixelRatio || 1, small ? 1.5 : 1.35), narrow = false;
     function size() {
-      const host = mode === 'sea' ? sea : mode === 'open' ? pin0 : mode === 'end' ? yard : pin; const near0 = mode === 'open' || mode === 'end'; W = host.clientWidth || innerWidth; H = host.clientHeight || innerHeight; narrow = W < 900 || W / H < 0.95; R.setPixelRatio(dpr); R.setSize(W, H, false); const w = canvas.width, h = canvas.height; full.setSize(w, h); const q = near0 ? 0.7 : 0.55; back.setSize(round(w * q), round(h * q)); back2.setSize(w >> 1, h >> 1); nrm.setSize(w >> 1, h >> 1); half.setSize(w >> 2, h >> 2); b1.setSize(w >> 2, h >> 2); b2.setSize(w >> 3, h >> 3); rays.setSize(w >> 2, h >> 2); bright.uniforms.px.value.set(1.5 / w, 1.5 / h); u.res.value.set(w, h); u.aspect.value = W / H; air.px.value = motes.material.uniforms.px.value = motes2.material.uniforms.px.value = h / 90;
+      const host = hostOf(mode); const near0 = mode === 'open' || mode === 'end'; W = host.clientWidth || innerWidth; H = host.clientHeight || innerHeight; narrow = W < 900 || W / H < 0.95; R.setPixelRatio(dpr); R.setSize(W, H, false); const w = canvas.width, h = canvas.height; full.setSize(w, h); const q = near0 ? 0.7 : 0.55; back.setSize(round(w * q), round(h * q)); back2.setSize(w >> 1, h >> 1); nrm.setSize(w >> 1, h >> 1); half.setSize(w >> 2, h >> 2); b1.setSize(w >> 2, h >> 2); b2.setSize(w >> 3, h >> 3); rays.setSize(w >> 2, h >> 2); bright.uniforms.px.value.set(1.5 / w, 1.5 / h); u.res.value.set(w, h); u.aspect.value = W / H; air.px.value = motes.material.uniforms.px.value = motes2.material.uniforms.px.value = h / 90;
+      if (rooms[mode]) { rooms[mode].size(W, H, narrow); return; }
       cam.aspect = cam2.aspect = W / H; const back0 = 2.9 / 0.86 / (W / H) / (2 * Math.tan(17.5 * PI / 180)); cam.position.set(0, 0, near0 ? 8 : RAD + max(6.1, back0)); if (near0) cam.clearViewOffset(); else if (narrow) cam.setViewOffset(W, H, 0, H * 0.1, W, H); else cam.setViewOffset(W, H, -W * 0.17, 0, W, H); cam2.updateProjectionMatrix(); cam.updateProjectionMatrix(); far0 = cam.position.z; place(); if (mode === 'end') stand();
     }
 
@@ -325,15 +349,17 @@
     }
 
     /* ---------- state ---------- */
-    const st = { s: 0, goal: 0, vel: 0, enter: 0, mx: 0, my: 0, px: 0, py: 0, hot: 0, over: -1, p: 0, q: 0, spin: 0, turn: 0, tilt: 0, held: null }; let raf = 0, last = 0, time = 0, active = -1, slow = 0, pace = 0.0167, shown = false;
+    const st = { s: 0, goal: 0, vel: 0, enter: 0, mx: 0, my: 0, px: 0, py: 0, hot: 0, over: -1, p: 0, q: 0, spin: 0, turn: 0, tilt: 0, held: null }; let raf = 0, last = 0, time = 0, active = -1, slow = 0, pace = 0.0167, shown = false, part = 1;
     const ray = new T.Raycaster(), tint = new T.Color(), tints = items.map(li => lin(li.dataset.tint)), HOT = lin('#ff4a1c');
     /* One canvas serves every room. When it moves down to the footer, the sea keeps a picture of its last moment while it scrolls away. */
     const photo = document.createElement('canvas'); photo.className = 'scene'; photo.setAttribute('aria-hidden', 'true'); let endAt = 0;
-    function keepSea() { render(); photo.width = canvas.width; photo.height = canvas.height; photo.getContext('2d').drawImage(canvas, 0, 0); sea.prepend(photo); }
+    function keep() { const h = hostOf(mode); render(); photo.width = canvas.width; photo.height = canvas.height; photo.getContext('2d').drawImage(canvas, 0, 0); h.prepend(photo); }
+    /* The room that is on screen. Next to the sea it gives way once most of it has scrolled past. */
+    function inRoom(H0, near) { let best = '', most = H0 * (near ? 0.36 : 0.02); for (const m in rooms) { const b = rooms[m].host.getBoundingClientRect(), v = min(b.bottom, H0) - max(b.top, 0); if (b.height && v > most) { most = v; best = m; } } return best; }
     let ready = false; function read() {
       if (!ready) return;
-      const r = reel.getBoundingClientRect(), H0 = innerHeight, c = sea && sea.getBoundingClientRect(), o = open.getBoundingClientRect(), lid = hero.getBoundingClientRect().top, under = page.getBoundingClientRect().bottom, want = lid > 2 && o.top < H0 ? 'open' : under < H0 * 0.86 ? 'end' : r.top < H0 && r.bottom > 0 ? 'reel' : c && c.top < H0 && c.bottom > 0 ? 'sea' : '';
-      if (want !== mode) { if (mode === 'sea' && want === 'end') keepSea(); mode = want; if (want) { (want === 'sea' ? sea : want === 'open' ? pin0 : want === 'end' ? yard : pin).prepend(canvas); if (want === 'sea') photo.remove(); thread.material.uniforms.dim.value = want === 'end' ? (small ? 0.22 : 0.5) : 1; if (want === 'end') endAt = time; (want === 'sea' ? W2 : S).add(crystal); paper.visible = want === 'open'; panes.forEach(m => { m.visible = want === 'reel'; }); size(); if (want === 'open') solid(); else if (want !== 'sea') star.walls(() => 0, 0.26); } } html.classList.toggle('deep', (want === 'open' && lid > H0 * 0.55) || (want === 'reel' && r.top < H0 * 0.3 && r.bottom > H0 * 0.7) || (want === 'sea' && c.top < H0 * 0.4 && c.top > -H0 * 0.35));
+      const r = reel.getBoundingClientRect(), H0 = innerHeight, c = sea && sea.getBoundingClientRect(), o = open.getBoundingClientRect(), lid = hero.getBoundingClientRect().top, under = page.getBoundingClientRect().bottom, shore = c && c.top < H0 && c.bottom > 0, want = lid > 2 && o.top < H0 ? 'open' : under < H0 * 0.86 ? 'end' : r.top < H0 && r.bottom > 0 ? 'reel' : inRoom(H0, shore) || (shore ? 'sea' : '');
+      if (want !== mode) { if ((mode === 'sea' && want) || (rooms[mode] && (want === 'sea' || rooms[want]))) keep(); if (rooms[mode] && rooms[mode].leave) rooms[mode].leave(); mode = want; canvas.style.cursor = ''; if (want) { const host = hostOf(want); host.prepend(canvas); if (photo.parentNode === host) photo.remove(); thread.material.uniforms.dim.value = want === 'end' ? (small ? 0.22 : 0.5) : 1; if (want === 'end') endAt = time; if (!rooms[want]) (want === 'sea' ? W2 : S).add(crystal); paper.visible = want === 'open'; panes.forEach(m => { m.visible = want === 'reel'; }); size(); if (want === 'open') solid(); else if (want !== 'sea') star.walls(() => 0, 0.26); if (rooms[want] && rooms[want].enter) rooms[want].enter(); } } if (rooms[want]) { const b = rooms[want].host.getBoundingClientRect(); part = (min(b.bottom, H0) - max(b.top, 0)) / H0; } else part = 1; html.classList.toggle('deep', (want === 'open' && lid > H0 * 0.55) || (want === 'reel' && r.top < H0 * 0.3 && r.bottom > H0 * 0.7) || (want === 'sea' && c.top < H0 * 0.4 && c.top > -H0 * 0.35));
       const p = clamp(-r.top / max(1, r.height - H0), 0, 1) * (N - 1), i = min(N - 2, floor(p)); st.goal = i + smooth(0.16, 0.84, p - i); st.enter = clamp(1 - r.top / H0, 0, 1); st.p = clamp(-o.top / max(1, o.height - H0), 0, 1); return want;
     }
     /* Titles arrive as scrambled letters that settle into place. */
@@ -351,7 +377,7 @@
       const climb = st.s * GAP, U = crystal.material.uniforms; crystal.position.set(0, 0, 0); crystal.scale.setScalar(1.62 * mix(0.6, 1, e)); crystal.rotation.set(sin(time * 0.4) * 0.12, st.s * 0.9 + time * 0.12 + 0.5, 0); U.chrome.value = 0.12; U.taps.value = 8; edges.material.opacity = 0.16; V.gain.value = 0.7; V.reveal.value = 60; V.wet.value = 0; runLight(dt);
       motes.material.uniforms.run.value = climb * 0.8; motes.rotation.y = st.s * 0.35;
       st.hot += ((st.over === near ? 1 : 0) - st.hot) * (dt ? 1 - exp(-dt * 7) : 1);
-      panes.forEach((m, j) => { const o = j - st.s, a = o * STEP, far = abs(o), on = smooth(0.62, 0.08, far), rad = mix(0.4, RAD, e) + on * 0.12; m.visible = far < (small ? 2.6 : 3.6); m.position.set(sin(a) * rad, -o * GAP + sin(time * 0.7 + j * 2) * 0.05 * (1 - on), cos(a) * rad); m.rotation.set((live ? -st.py * 0.05 * on : 0), a + (live ? st.px * 0.1 * on : 0) + (1 - e) * 1.6, 0); m.scale.setScalar(mix(0.78, 1, on)); m.material.uniforms.on.value = on; m.material.uniforms.hot.value = j === near && live ? st.hot : 0; m.renderOrder = round(m.position.z * 100); });
+      panes.forEach((m, j) => { const o = j - st.s, a = o * STEP, far = abs(o), on = smooth(0.62, 0.08, far), rad = mix(0.4, RAD, e) + on * 0.12; m.visible = far < (small ? 2.6 : 3.6); m.position.set(sin(a) * rad, -o * GAP + sin(time * 0.7 + j * 2) * 0.05 * (1 - on), cos(a) * rad); m.rotation.set((live ? -st.py * 0.05 * on : 0), a + (live ? st.px * 0.1 * on : 0) + (1 - e) * 1.6, 0); m.scale.setScalar(mix(0.78, 1, on)); m.material.uniforms.on.value = on; m.material.uniforms.has.value = m.userData.came < 0 ? 0 : live ? smooth(0, 0.6, time - m.userData.came) : 1; m.material.uniforms.hot.value = j === near && live ? st.hot : 0; m.renderOrder = round(m.position.z * 100); });
     }
     /* The opening: the A sways, can be spun, and scrolling flies the camera through its counter. */
     const words = [$('.open-text', open), $('.hud', open)]; let gone = -1;
@@ -381,21 +407,26 @@
       cam2.updateMatrixWorld(); const s = spot3.set(crystal.position.x, crystal.position.y, 0).project(cam2).x / 2 + 0.5, high = spot3.y / 2 + 0.5, down = clamp(-sea.getBoundingClientRect().top / (innerHeight * 0.7), -0.6, 1), r = narrow ? min(0.2, a * 0.34) : 0.235; dusk.value.set(s, narrow ? high - 0.02 - 0.05 * max(0, down) : HORIZON + r * mix(0.62, -0.35, clamp(down * 0.7 + 0.3, 0, 1)), r); } // On a phone it stays up behind the letter, so the words below keep a dark sky.
     const spotAt = new T.Vector3(), aim = t => { R.setRenderTarget(t); u.res.value.set(t.width, t.height); R.clear(); };
     function render() {
+      if (rooms[mode]) { u.time.value = time; final.uniforms.ray.value = 0; rooms[mode].draw(); post(); return; }
       const sc = mode === 'sea' ? W2 : S, cm = mode === 'sea' ? cam2 : cam; u.time.value = time; follow(); sc.updateMatrixWorld(); cm.updateMatrixWorld(); spotAt.setFromMatrixPosition(crystal.matrixWorld).project(cm); crystal.material.uniforms.mid.value.set(spotAt.x / 2 + 0.5, spotAt.y / 2 + 0.5);
       // Three looks at the scene: without the crystal (it bends that), with it (glass and water show that), then all of it.
       ghost.matrix.copy(crystal.matrixWorld); ghost.matrixWorldNeedsUpdate = true; if (!loading) { aim(nrm); R.render(shade, cm); } u.nrm.value = nrm.texture; const dawn = mode === 'open' && veil.visible; if (dawn) { W3.updateMatrixWorld(); u.bg.value = back.texture; aim(back2); R.render(W3, cm); }
       const reelOn = mode === 'reel'; motes.visible = false; if (reelOn) panes.forEach(m => { m.userData.v = m.visible; m.visible = false; }); const glass = cuts.visible, hot = embers.visible; crystal.visible = cuts.visible = embers.visible = false; u.bg.value = u.bg2.value = null; aim(back); R.render(sc, cm); u.bg.value = back.texture; crystal.visible = true; cuts.visible = glass; embers.visible = hot; if (mode === 'reel' || mode === 'sea') { aim(back2); R.render(sc, cm); u.bg2.value = back2.texture; } motes.visible = true; if (reelOn) panes.forEach(m => { m.visible = m.userData.v; });
-      aim(full); R.render(sc, cm); bright.uniforms.t.value = full.texture; draw(bright, half); if (dawn) { const s = shafts.uniforms; s.t.value = half.texture; s.len.value = 0.83; draw(shafts, b1); s.t.value = b1.texture; s.len.value = 0.98459; draw(shafts, rays); }
+      aim(full); R.render(sc, cm); post(dawn);
+    }
+    /* What is bright glows, and the result goes to the screen. */
+    function post(dawn) {
+      bright.uniforms.t.value = full.texture; draw(bright, half); if (dawn) { const s = shafts.uniforms; s.t.value = half.texture; s.len.value = 0.83; draw(shafts, b1); s.t.value = b1.texture; s.len.value = 0.98459; draw(shafts, rays); }
       const w = half.width, h = half.height, B = blur.uniforms; B.t.value = half.texture; B.d.value.set(1 / w, 0); draw(blur, b1); B.t.value = b1.texture; B.d.value.set(0, 1 / h); draw(blur, half); B.t.value = half.texture; B.d.value.set(2.2 / w, 0); draw(blur, b1); B.t.value = b1.texture; B.d.value.set(0, 2.2 / h); draw(blur, half); B.t.value = half.texture; B.d.value.set(5 / w, 0); draw(blur, b2); B.t.value = half.texture; B.d.value.set(0, 0); draw(blur, b1); B.t.value = b2.texture; B.d.value.set(0, 7 / h); draw(blur, half); B.t.value = half.texture; B.d.value.set(0, 0); draw(blur, b2);
       draw(final, null);
     }
-    let dark = false; function frame(dt) { if (!mode) { dark = false; return; } time += agents.on ? dt : 0; const q = dt ? 1 - exp(-dt * 4) : 1; st.px += ((agents.on ? st.mx : 0) - st.px) * q; st.py += ((agents.on ? st.my : 0) - st.py) * q; if (mode === 'sea') lake(); else if (mode === 'open') room(dt); else if (mode === 'end') finish(dt); else world(dt); const black = mode === 'open' && u.open.value < 0.002; if (!black || !dark) render(); dark = black; }
+    let dark = false; function frame(dt) { if (!mode) { dark = false; return; } time += agents.on ? dt : 0; const q = dt ? 1 - exp(-dt * 4) : 1; st.px += ((agents.on ? st.mx : 0) - st.px) * q; st.py += ((agents.on ? st.my : 0) - st.py) * q; if (rooms[mode]) rooms[mode].step(dt, time); else if (mode === 'sea') lake(); else if (mode === 'open') room(dt); else if (mode === 'end') finish(dt); else world(dt); const black = mode === 'open' && u.open.value < 0.002; if (!black || !dark) render(); dark = black; }
     /* Keep it smooth first, then as sharp as this machine allows: step down when frames run late, step back up after a calm spell. */
-    const best = dpr; dpr = min(dpr, 1); let calm = 0, wall_ = best, quiet = 0; function tune(now) {
+    const best = dpr; const weak = small && matchMedia('(pointer: coarse)').matches; dpr = min(dpr, weak ? 1 : max(1, Math.sqrt(700000 / (innerWidth * innerHeight)))); let calm = 0, wall_ = best, quiet = 0, tries = 0, work = 0; function tune(now) {
       if (now < quiet) { slow = calm = 0; return; } slow = pace > 0.0195 ? slow + 1 : 0; calm = pace < 0.0178 ? calm + 1 : 0;
-      const least = clamp(Math.sqrt(560000 / (W * H)), 0.72, min(0.9, best)); if (slow > 45 && dpr > least) { wall_ = min(wall_, dpr * 0.94); dpr = max(least, dpr * 0.88); } else if (calm > 150 && dpr < wall_ - 0.01) dpr = min(wall_, dpr * 1.1); else return; slow = calm = 0; pace = 0.0175; quiet = now + 900; size();
+      const busy = now < work, least = max(busy ? 0.88 : 0, clamp(Math.sqrt(560000 / (W * H)), 0.72, min(0.9, best))); if (slow > 45 && dpr > least) { if (!busy) wall_ = min(wall_, dpr * 0.94); /* rooms being prepared say nothing about the machine: one small step at most, and it comes back */ dpr = max(least, dpr * 0.88); } else if (calm > 150 && dpr < wall_ - 0.01) dpr = min(wall_, dpr * 1.1); else { if (calm > 900 && tries < 2 && wall_ < best) { tries++; calm = 0; wall_ = min(best, wall_ * 1.15); } return; } slow = calm = 0; pace = 0.0175; quiet = now + 900; size();
     }
-    const loop = now => { raf = 0; const dt = clamp((now - last) / 1000, 0.001, 0.05); last = now; frame(dt); pace += (dt - pace) * 0.04; tune(now); wake(); };
+    const loop = now => { raf = 0; const sliver = part < 0.3; if (sliver && now - last < 25) { wake(); return; } /* little of a stage in view: half the pace is plenty */ const dt = clamp((now - last) / 1000, 0.001, 0.05); last = now; frame(dt); if (!sliver) { pace += (dt - pace) * 0.04; tune(now); } wake(); };
     function wake() { if (!raf && mode && agents.on && !document.hidden) { if (!shown) last = performance.now(); shown = true; raf = requestAnimationFrame(loop); } else if (!raf) shown = false; }
     function ask() { if (agents.on) wake(); else if (mode) frame(0); }
     addEventListener('scroll', () => { read(); ask(); }, { passive: true }); addEventListener('resize', () => { read(); if (mode) size(); ask(); }); document.addEventListener('agents', () => { read(); last = performance.now(); ask(); }); document.addEventListener('visibilitychange', () => { last = performance.now(); ask(); });
@@ -413,23 +444,46 @@
     star.move = () => { const w = mode === 'reel' ? 9 : min(9, 4.2 * u.aspect.value + 1), side = Math.random() < 0.5 ? -1 : 1; return floor(COLS / 2 + (Math.random() * 2 - 1) * w) + floor(ROWS / 2 + side * (3 + Math.random() * 4)) * COLS; };
     stamp(); if (document.fonts) document.fonts.load('200px Anton').then(() => { stamp(); ask(); });
     reel.style.height = `calc(${(N - 1) * (small ? 42 : 50)}vh + 100vh)`;
-    const api = { load(v) { loading = true; life.load.value = v; quiet = performance.now() + 2500; pace = 0.0167; ask(); return arrange(v); }, charge() { chargedAt = time; }, sky: () => [air.hz.value, shafts.uniforms.disc.value.x, shafts.uniforms.disc.value.z].map(v => +v.toFixed(4)), birth() { arrange(1); loading = false; chargedAt = -1; life.charge.value = 0; life.load.value = 1; born.at = time; quiet = performance.now() + 2500; pace = 0.0167; ask(); }, thud(x, y, r) { if (mode !== 'end') return; const h = touch({ clientX: x, clientY: y }); if (h && h.uv) star.splash(h.uv.x * COLS, h.uv.y * ROWS, r); }, star, go, state: st, get mode() { return mode; }, get dpr() { return dpr; } };
-    // Build every shader at once, side by side, so a first visit does not freeze. three asks about a program the moment it is made, and the browser would stop to finish it: hold that question back until all of them are ready.
-    const gl = R.getContext(), par = gl.getExtension('KHR_parallel_shader_compile'), about = gl.getProgramParameter; R.debug.checkShaderErrors = false;
-    if (par) try {
-      gl.getProgramParameter = (p, what) => { if (what === gl.ACTIVE_UNIFORMS) throw 0; return about.call(gl, p, what); };
-      const build = o => { const m = o.material, side = m && m.side; if (m) try { R.compile({ traverse: f => f(o), traverseVisible() {} }, cam); } catch (e) { if (e) throw e; m.side = side; } };
-      for (const s of [S, W2, W3, shade]) s.traverse(build); for (const m of [bright, blur, shafts, final]) { quad.material = m; build(quad); }
-    } finally { delete gl.getProgramParameter; }
-    const pause = ms => new Promise(r => setTimeout(r, ms)), late = performance.now() + 8000;
+    const api = { rooms, load(v) { loading = film = true; life.load.value = v; quiet = performance.now() + 2500; pace = 0.0167; ask(); return arrange(v); }, charge() { chargedAt = time; }, sky: () => [air.hz.value, shafts.uniforms.disc.value.x, shafts.uniforms.disc.value.z].map(v => +v.toFixed(4)), birth() { arrange(1); loading = false; chargedAt = -1; life.charge.value = 0; life.load.value = 1; born.at = time; quiet = performance.now() + 2500; pace = 0.0167; ask(); }, thud(x, y, r) { if (mode !== 'end') return; const h = touch({ clientX: x, clientY: y }); if (h && h.uv) star.splash(h.uv.x * COLS, h.uv.y * ROWS, r); }, star, go, state: st, get mode() { return mode; }, get dpr() { return dpr; } };
+    /* The other rooms are built after the loader, a little at a time, so nobody waits for them and no frame is late. The one being looked at goes first, the others hold still meanwhile. */
+    async function furnish() {
+      await extras;
+      const todo = (window.ROOMS || []).filter(f => f.at = $(f.host)), far = f => { const b = f.at.getBoundingClientRect(); return b.height ? max(0, b.top - innerHeight, -b.bottom) : 1e9; }, first = () => todo.reduce((a, b) => far(b) < far(a) ? b : a), next = () => new Promise(requestAnimationFrame); let moved = 0; addEventListener('scroll', () => { moved = performance.now(); }, { passive: true });
+      while (!html.classList.contains('booted')) await pause(200); if (!todo.length) return; if (far(first())) await pause(1200);
+      const kit = { T, R, u, LIB, FULL, lin, HOT, pass, draw, target, aim, full, back, back2, nrm, half, final, st, agents, small, canvas, crystal, body, edges, shade, ghost, VIEW, S, cam, star, V, runLight, gem, polish, OUTER, HOLE, page: { get mode() { return mode; }, get time() { return time; } } };
+      await Promise.all([...todo].map(async f => {
+        const turn = async () => { while (first() !== f || (far(f) > innerHeight * 1.5 && performance.now() - moved < 400)) await pause(60); work = performance.now() + 1500; }, // not while the page flies past, unless it is close
+          rest = async () => { await turn(); await (!far(f) ? pause(0) : window.requestIdleCallback ? new Promise(r => requestIdleCallback(r, { timeout: 40 })) : pause(20)); };
+        try {
+          await rest(); const made = await f.make(kit, rest); made.host = f.at; await turn(); await brew(R, made.scenes, made.cam);
+          // Draw everything once into a hidden picture, one thing at a time: the graphics card gets it all ready before it is needed.
+          for (const s of made.scenes) { const list = []; s.traverse(o => { if (o.isMesh || o.isPoints || o.isLine) { list.push([o, o.visible, o.frustumCulled]); o.visible = false; o.frustumCulled = false; } }); let n = 0; for (const [o, was, cull] of list) { if (n++ % (far(f) ? 2 : 6) === 0) { await turn(); await next(); } let p = o; const up = []; while (p) { up.push([p, p.visible]); p.visible = true; p = p.parent; } R.setRenderTarget(warm); R.render(s, made.cam); up.forEach(([p, v]) => { p.visible = v; }); o.visible = false; o.frustumCulled = cull; } for (const [o, was] of list) o.visible = was; }
+          rooms[f.name] = made; read(); ask(); await next(); f.at.classList.add('live');
+        } catch (e) { console.error(e); }
+        todo.splice(todo.indexOf(f), 1);
+      }));
+    }
+    /* The pictures on the panes come one by one, the nearest first. From a folder on disk they come as text (js/shots.js), because there a browser keeps WebGL away from picture files. */
+    async function hang() {
+      const disk = location.protocol === 'file:', wall = [...panes], ring = m => { const d = abs(m.userData.i - max(0, active)); return min(d, N - d); }; let line = Promise.resolve(); if (disk) await more('shots');
+      await Promise.all([1, 2, 3].map(async () => { while (wall.length) {
+        const m = wall.sort((a, b) => ring(a) - ring(b)).shift(), im = new Image(); im.src = disk ? window.SHOTS[m.userData.shot] : `images/shots/${m.userData.shot}.webp`; try { await im.decode(); } catch (e) { console.warn(e); continue; }
+        line = line.then(async () => {
+          if (film) { while (!html.classList.contains('booted')) await pause(100); await new Promise(r => window.requestIdleCallback ? requestIdleCallback(r, { timeout: 200 }) : setTimeout(r, 30)); } // no late frame in the opening
+          const tex = m.material.uniforms.map.value; tex.image = im; tex.needsUpdate = true; R.initTexture(tex); m.userData.came = time; ask();
+        });
+      } })); await line;
+    }
+    const extras = Promise.allSettled(['medals', 'arena', 'parts'].map(more)); hang().catch(e => console.warn(e));
+    const warm = target({ depthBuffer: true }); warm.setSize(64, 64);
+    const brewed = brew(R, [S, W2, W3, shade, ...[bright, blur, shafts, final].map(m => new T.Mesh(quad.geometry, m))], cam);
     return (async () => {
-      while (par && performance.now() < late && R.info.programs.some(p => !gl.getProgramParameter(p.program, par.COMPLETION_STATUS_KHR))) await pause(16);
-      for (const p of R.info.programs) if (!gl.getProgramParameter(p.program, gl.LINK_STATUS)) console.error('Shader failed: ' + gl.getProgramInfoLog(p.program));
+      await brewed;
       // Draw each scene once behind the loader, so nothing stalls on the first scroll, and then the loader's own stage with all its effects.
       for (const m of ['sea', 'reel', 'open']) { mode = m; (m === 'sea' ? W2 : S).add(crystal); size(); frame(0); mode = ''; await pause(0); }
       mode = 'open'; loading = true; life.load.value = 0.5; arrange(0.5); frame(0); const off = []; for (const s of [S, W3]) s.traverse(o => { if (!o.visible) { off.push(o); o.visible = true; } }); render(); for (const o of off) o.visible = false;
-      loading = false; life.load.value = 1; mode = ''; ready = true; read(); choose(0); ask(); return window.SCENE.live = api;
+      loading = false; life.load.value = 1; mode = ''; ready = true; read(); choose(0); ask(); furnish(); return window.SCENE.live = api;
     })();
   }
-  window.SCENE = { init, OUTER, HOLE, fit };
+  window.SCENE = { init, OUTER, HOLE, fit, polish, brew, more };
 })();

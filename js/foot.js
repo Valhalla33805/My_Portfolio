@@ -143,8 +143,10 @@
     let v = 0, last = performance.now();
     const show = () => { if (live) count(Math.min(100, v * 100)); else num.textContent = Math.round(v * 100); el.style.setProperty('--v', v.toFixed(4)); if (live) bars(live.load(v)); L.forEach(([p, from, span]) => { p.style.strokeDashoffset = 1 - clamp((v - from) / span, 0, 1); }); };
     function load(now) {
-      const dt = clamp((now - last) / 1000, 0, 0.05), goal = 0.3 + done / jobs.length * 0.7; last = now; v += Math.min(goal - v, ((goal - v) * 0.3 + 0.15 * Math.min(1, (goal - v) * 12 + 0.05)) * dt * rush); show();
+      window.GLIDE.hold(); const dt = clamp((now - last) / 1000, 0, 0.05), goal = 0.3 + done / jobs.length * 0.7; last = now; v += Math.min(goal - v, ((goal - v) * 0.3 + 0.15 * Math.min(1, (goal - v) * 12 + 0.05)) * dt * rush); show();
       if (v < 0.995) return requestAnimationFrame(load); v = 1; show(); const open = () => { el.classList.add('open'); if (live) live.birth(); setTimeout(go, live ? 800 : 500); setTimeout(end, live ? 1250 : 1000); };
+      // Someone who comes back, or follows a link to a section: the film ends in the dark and the light comes on again there.
+      if (window.GLIDE.due) { el.classList.add('cut'); return setTimeout(() => { window.GLIDE.land(); open(); }, 460); } window.GLIDE.land();
       // Everything is in place: the sun stands behind the A for a moment before the light breaks through.
       if (!live) return open(); live.charge(); el.classList.add('charge'); setTimeout(open, rush > 2 ? 320 : 980);
     }

@@ -10,17 +10,42 @@
 <meta property="og:title" content="Aljomar Gonzales, web and game developer">
 <meta property="og:description" content="Co-op systems, websites and Roblox games from Maasin City.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='16' fill='%23ff4a1c'/%3E%3Cpath d='M10 24 14.500 8h3L22 24h-3.300l-.9-3.600h-3.600L13.300 24zm4.900-6.400h2.200L16 12.800z' fill='%23060507'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="css/style.css">
+<style>
+  /* The first picture, there before the stylesheet is: a horizon that grows as the files come in. Everything else waits for them. */
+  html { background: #060507; scrollbar-color: #ff4a1c #060507; } .wait { overflow-y: scroll; } .wait body > :not(.boot, .boot-wait) { display: none; }
+  .boot, .boot-wait { display: none; }
+  .js .boot { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; overflow: hidden; font-family: sans-serif; }
+  .boot::before { content: ''; position: absolute; inset: 0; background: #060507; }
+  :where(.boot > :not(.dawn)) { display: none; } /* css/style.css brings them in */
+  .boot > .dawn { position: absolute; left: 0; right: 0; top: 63.2%; height: 2px; transform: scaleX(var(--got, .03)); transform-origin: 34% 50%; background: radial-gradient(62% 100% at 34% 50%, #ffd9b8, #ff4a1c 22%, rgb(255 74 28 / .3) 55%, transparent); transition: transform 5s cubic-bezier(.1, .6, .3, 1); animation: dawn .7s both; }
+  .dawn::after { content: ''; position: absolute; left: 34%; bottom: 0; width: min(80vw, 900px); height: 240px; translate: -50% 0; background: radial-gradient(50% 100% at 50% 100%, rgb(255 96 40 / .5), rgb(255 74 28 / .16) 45%, transparent); animation: glow 2.4s ease-in-out infinite alternate; }
+  .js:not(.booted) .boot-wait { position: fixed; z-index: 51; left: clamp(20px, 5.4vw, 88px); bottom: 42px; display: block; margin: 0; font: 600 15px/1.3 ui-monospace, Consolas, monospace; color: #b9b0ae; animation: dawn .6s 1.6s both; } .boot-wait b { color: #f7f2ec; }
+  @media (max-width: 899px), (max-aspect-ratio: 95/100) { .boot > .dawn { top: 58%; } }
+  @keyframes dawn { from { opacity: 0; } } @keyframes glow { from { opacity: .6; } }
+</style>
 <script>
-  document.documentElement.className = 'js';
-  // If the main script never runs, show everything anyway.
-  setTimeout(function () { if (!window.READY) document.documentElement.className = ''; }, 3500);
+  // The loader waits for the files, however slow the connection is. Only if a script fails, or nothing at all
+  // arrives for 20 seconds, the page shows itself without the 3D (and js/main.js then leaves it alone).
+  (function (root) {
+    const KB = { three: 150, scene: 33, style: 19, anton: 18, play: 13, hero: 11, foot: 7, agents: 5, main: 4, hall: 3, glide: 2 }, names = Object.keys(KB), all = names.reduce((s, n) => s + KB[n], 0);
+    const own = new URL('js/', document.baseURI).href, mine = s => String(s || '').includes(own); let left = names, last = Date.now();
+    const timer = setInterval(() => {
+      if (window.READY) { clearInterval(timer); root.style.setProperty('--got', 1); return; }
+      const here = performance.getEntriesByType('resource').map(e => e.name.split('/').pop()), now = names.filter(n => !here.some(h => h.startsWith(n))), text = document.querySelector('.boot-wait b');
+      if (now.length < left.length) last = Date.now(); else if (Date.now() - last > 20000) return plain(); left = now;
+      // What has arrived, and half of the largest file still on its way: the line keeps moving in between.
+      root.style.setProperty('--got', (1 - left.reduce((s, n) => s + KB[n], 0) / all + Math.max(0, ...left.map(n => KB[n])) / 2 / all).toFixed(3)); if (text) text.textContent = `${names.length - left.length} of ${names.length}`;
+    }, 200);
+    function plain() { clearInterval(timer); if (!root.classList.contains('booted')) { window.PLAIN = true; root.className = ''; history.scrollRestoration = 'auto'; } }
+    addEventListener('error', e => { const t = e.target; if (t.rel === 'stylesheet' || (t.src ? !t.async && mine(t.src) : mine(e.filename))) plain(); }, true);
+    addEventListener('unhandledrejection', e => { if (mine(e.reason && e.reason.stack)) plain(); });
+    root.className = 'js wait'; history.scrollRestoration = 'manual'; // js/glide.js knows where the page should open
+    // The font of the name, before the stylesheet asks for it. (From a folder on disk there is nothing to wait for.)
+    if (location.protocol !== 'file:') document.head.append(Object.assign(document.createElement('link'), { rel: 'preload', as: 'font', type: 'font/woff2', crossOrigin: '', href: 'fonts/anton.woff2' }));
+  })(document.documentElement);
 </script>
 </head>
 <body>
-<a class="skip" href="#main">Skip to content</a>
-<div class="progress" aria-hidden="true"></div>
-
 <div class="boot" aria-hidden="true">
   <i class="dawn"></i>
   <div class="boot-top"><span><b>Aljomar Gonzales</b></span><span><b>Portfolio 2026</b></span></div>
@@ -29,6 +54,11 @@
   <p><span class="boot-num">0</span><span class="pc">%</span></p>
   <div class="boot-side"><canvas class="boot-sort" width="640" height="236"></canvas><span class="boot-pass"><span>Bitonic sort, </span>pass <b>0</b> of 15</span></div>
 </div>
+<p class="boot-wait"><span role="status">Loading</span> <b aria-hidden="true"></b></p>
+<link rel="stylesheet" href="css/style.css?v=10">
+
+<a class="skip" href="#main">Skip to content</a>
+<div class="progress" aria-hidden="true"></div>
 
 <header class="nav" data-build="Nav">
   <a class="mono-a" href="#top" aria-label="Aljomar Gonzales, home">A</a>
@@ -54,11 +84,13 @@
   <section class="hero">
     <div class="leak" aria-hidden="true"><canvas></canvas></div>
     <p class="word" aria-hidden="true" data-build="Title"><span>PORTFOLIO</span></p>
-    <img class="me" src="images/aljomar.webp" width="800" height="800" alt="Aljomar Gonzales smiling in a dark suit and white shirt" data-build="Portrait" fetchpriority="high">
+    <img class="me" src="images/aljomar.webp" width="800" height="800" alt="Aljomar Gonzales smiling in a dark suit and white shirt" data-build="Portrait" loading="lazy">
     <div class="intro">
-      <p class="hello" data-build="Text">Hello, I’m</p>
-      <h1 data-build="Heading" data-type>Aljomar<br>Gonzales<em>.</em></h1>
-      <p class="role" data-build="Heading" data-type>Web developer<br>&amp; game maker</p>
+      <div class="who">
+        <p class="hello" data-build="Text">Hello, I’m</p>
+        <h1 data-build="Heading" data-type>Aljomar <br>Gonzales<em>.</em></h1>
+        <p class="role" data-build="Heading" data-type>Web developer <br>&amp; game maker</p>
+      </div>
       <p class="pitch" data-build="Copy" data-type>I build co-op systems, websites and Roblox games. Developer at Maasin WebWorks and an IT student at the College of Maasin.</p>
       <a class="btn" href="#work" data-build="Button">View work <span aria-hidden="true">↓</span></a>
       <p class="mono base" data-build="Copy" data-type>Based in Maasin City, Philippines</p>
@@ -120,9 +152,9 @@
       </div>
       <div class="panels">
         <div class="deck" data-build="Windows">
-          <button class="shot" type="button" data-zoom><img src="images/work/pmpc-website.webp" width="1440" height="900" alt="PMPC website home page: Serbisyong Pinoy, since 2012"></button>
-          <button class="shot" type="button" data-zoom><img src="images/work/pmpc-evoting.webp" width="1440" height="900" alt="PMPC e-voting member sign-in: Your voice. Your choice. Your cooperative."></button>
-          <button class="shot" type="button" data-zoom><img src="images/work/pmpc-dairy-map.webp" width="1440" height="900" alt="Pinoy Dairy Map with a list of farms beside a map of Maasin City, showing sample locations"></button>
+          <button class="shot" type="button" data-zoom><img src="images/work/pmpc-website.webp" width="1440" height="900" alt="PMPC website home page: Serbisyong Pinoy, since 2012" loading="lazy"></button>
+          <button class="shot" type="button" data-zoom><img src="images/work/pmpc-evoting.webp" width="1440" height="900" alt="PMPC e-voting member sign-in: Your voice. Your choice. Your cooperative." loading="lazy"></button>
+          <button class="shot" type="button" data-zoom><img src="images/work/pmpc-dairy-map.webp" width="1440" height="900" alt="Pinoy Dairy Map with a list of farms beside a map of Maasin City, showing sample locations" loading="lazy"></button>
         </div>
         <div class="texts">
         <div class="panel" role="tabpanel" id="p1" aria-labelledby="t1">
@@ -227,20 +259,27 @@
   </section>
 
   <section class="record" id="record">
-    <div class="court"><canvas role="img" aria-label="Two agents playing badminton. Click the shuttle to smash it."></canvas><p><b>Click the shuttle to smash it</b><span>Your points <b class="you-score">0</b></span></p></div>
-    <div class="left">
-      <h2 data-build="Heading" data-type>Trained hard.<br><em>Won titles.</em></h2>
-      <p class="big" data-build="Stat"><b>4</b><i></i></p>
-      <p data-build="Copy" data-type>badminton titles, and five more finals. I played for the CIT-U Wildcats in CESAFI, and now for the College of Maasin Griffins.</p>
+    <div class="show">
+      <div class="arena" role="img" aria-label="Two agents playing badminton on a court of light, and six medals hanging under it"><svg class="draft" viewBox="0 0 1200 700" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path pathLength="100" d="M330 300H870L1090 640H110ZM600 300V640M354 262H846M600 440H900M600 440H300M368 300L168 640M832 300L1032 640"/><path pathLength="100" d="M200 440V350H1000V440M200 372H1000M200 394H1000"/></svg></div>
+      <div class="act play">
+        <h2 data-build="Heading" data-type>Trained hard.<br><em>Won titles.</em></h2>
+        <div class="court"><canvas role="img" aria-label="Two agents playing badminton. Click the shuttle to smash it."></canvas><p><b>Click the shuttle to smash it</b><span>Your points <b class="you-score">0</b></span></p></div>
+      </div>
+      <div class="act won">
+        <div class="left">
+          <p class="big" data-build="Stat"><b>4</b><i></i></p>
+          <p data-build="Copy" data-type>badminton titles, and five more finals. I played for the CIT-U Wildcats in CESAFI, and now for the College of Maasin Griffins.</p>
+        </div>
+        <ul class="years">
+          <li data-build="Row"><b>PRISAA Cluster Meet</b><span class="mono">Champion, singles, Ormoc City</span><i>Gold</i></li>
+          <li data-build="Row"><b>Tomas Oppus 1st Open</b><span class="mono">Champion, doubles</span><i>2026</i></li>
+          <li data-build="Row"><b>Hinunangan Tournament</b><span class="mono">Champion, doubles</span><i>2026</i></li>
+          <li data-build="Row"><b>Sogod Open</b><span class="mono">Champion, doubles</span><i>2024</i></li>
+          <li data-build="Row"><b>Cebu Badminton Academy Open</b><span class="mono">Finalist, doubles</span><i>2026</i></li>
+          <li data-build="Row"><b>Hilongos Open</b><span class="mono">Finalist, doubles</span><i>2025</i></li>
+        </ul>
+      </div>
     </div>
-    <ul class="years">
-      <li data-build="Row"><b>PRISAA Cluster Meet</b><span class="mono">Champion, singles, Ormoc City</span><i>Gold</i></li>
-      <li data-build="Row"><b>Tomas Oppus 1st Open</b><span class="mono">Champion, doubles</span><i>2026</i></li>
-      <li data-build="Row"><b>Hinunangan Tournament</b><span class="mono">Champion, doubles</span><i>2026</i></li>
-      <li data-build="Row"><b>Sogod Open</b><span class="mono">Champion, doubles</span><i>2024</i></li>
-      <li data-build="Row"><b>Cebu Badminton Academy Open</b><span class="mono">Finalist, doubles</span><i>2026</i></li>
-      <li data-build="Row"><b>Hilongos Open</b><span class="mono">Finalist, doubles</span><i>2025</i></li>
-    </ul>
     <div class="photos">
       <button type="button" data-zoom data-build="Image"><img src="images/court/prisaa.webp" width="700" height="700" alt="Gold medal poster for Aljomar Gonzales of the College of Maasin Griffins" loading="lazy"></button>
       <button type="button" data-zoom data-build="Image"><img src="images/court/citu.webp" width="455" height="336" alt="Eight CIT-U Wildcats players standing arms crossed on a green court" loading="lazy"></button>
@@ -250,27 +289,30 @@
   </section>
 
   <section class="about" id="about">
-    <h2 data-build="Heading" data-type>Still in college.<br><em>Already shipping.</em></h2>
-    <div class="cols">
-      <p data-build="Copy" data-type>I am an Information Technology student in Maasin City and a developer at Maasin WebWorks, where six of us design, build and launch sites for cafés, shops, schools and clinics.</p>
-      <p data-build="Copy" data-type>Most days that means PHP and MySQL behind a member portal, or JavaScript in front of one. Other days it means Luau, a castle gate, and twenty players trying to break it.</p>
-    </div>
-    <div class="grid">
-      <dl data-build="Table">
-        <div class="wide"><dt class="mono">Education</dt><dd><b>BS Information Technology</b><br>College of Maasin, 2024 to now<br>Cebu Institute of Technology – University, 2023 to 2025</dd></div>
+    <div class="shop">
+      <div class="bench" role="img" aria-label="A letter A made of glass that comes apart into the five rows of the table"><svg class="draft" viewBox="-140 -8 280 186" aria-hidden="true"><g transform="translate(-140 0)"><path pathLength="100" d="M71.400 153.200L114.800 16.800H165.200L208.600 153.200H169.400L160.300 123.400H119.700L110.600 153.200Z"/><path pathLength="100" d="M123.200 101.100L140 40.400L156.800 101.100ZM106 44H174M92 88H188M82 122H198"/></g></svg></div>
+      <div class="tell">
+        <h2 data-build="Heading" data-type>Still in college.<br><em>Already shipping.</em></h2>
+        <div class="cols">
+          <p data-build="Copy" data-type>I am an Information Technology student in Maasin City and a developer at Maasin WebWorks, where six of us design, build and launch sites for cafés, shops, schools and clinics.</p>
+          <p data-build="Copy" data-type>Most days that means PHP and MySQL behind a member portal, or JavaScript in front of one. Other days it means Luau, a castle gate, and twenty players trying to break it.</p>
+        </div>
+      </div>
+      <dl class="made" data-build="Table">
+        <div class="wide" data-etch="BSIT"><dt class="mono">Education</dt><dd><b>BS Information Technology</b><br>College of Maasin, 2024 to now<br>Cebu Institute of Technology – University, 2023 to 2025</dd></div>
         <div><dt class="mono">Web</dt><dd>HTML, CSS, JavaScript, GSAP</dd></div>
         <div><dt class="mono">Backend</dt><dd>PHP, MySQL, Node.js, Firebase</dd></div>
         <div><dt class="mono">3D and maps</dt><dd>Three.js, Blender, MapLibre</dd></div>
         <div><dt class="mono">Games</dt><dd>Luau, Roblox Studio</dd></div>
       </dl>
-      <ol data-build="List">
-        <li><b>Plan it first</b>Every feature starts with a clear purpose.</li>
-        <li><b>Build it with people</b>Good ideas come out of honest feedback.</li>
-        <li><b>Sweat the details</b>From code structure to the last pixel.</li>
-        <li><b>Keep learning</b>New tools, refined skills, every project.</li>
-      </ol>
-      <blockquote class="note" data-build="Note"><p>Yesterday is history, tomorrow is a mystery, but today is a gift.</p><cite>Master Oogway</cite></blockquote>
     </div>
+    <ol class="ways4" data-build="List">
+      <li><div class="art blueprint" aria-hidden="true"><svg viewBox="0 0 280 190"><path class="dim" d="M71.400 174H208.600M71.400 168v12M208.600 168v12M46 16.800V153.200M40 16.800h12M40 153.200h12"/><path class="faint" d="M71.4 153.2L114.8 16.8H165.200L208.600 153.200H169.400L160.300 123.400H119.700L110.600 153.200ZM123.200 101.100L140 40.400L156.800 101.100Z"/></svg><svg class="ink" viewBox="0 0 280 190"><g class="ink-a"><path pathLength="100" d="M71.4 153.2L114.8 16.8H165.200L208.600 153.200H169.400L160.300 123.400H119.700L110.600 153.200Z"/><path pathLength="100" d="M71.4 153.2L114.8 16.8H165.200L208.600 153.200H169.400L160.300 123.400H119.700L110.600 153.200Z"/><path pathLength="100" d="M71.4 153.2L114.8 16.8H165.200L208.600 153.200H169.400L160.300 123.400H119.700L110.600 153.200Z"/></g><g class="ink-b"><path pathLength="100" d="M123.200 101.100L140 40.400L156.800 101.100Z"/><path pathLength="100" d="M123.200 101.100L140 40.400L156.800 101.100Z"/><path pathLength="100" d="M123.200 101.100L140 40.400L156.800 101.100Z"/></g></svg><svg class="pen" viewBox="0 0 280 190"><circle r="9"/><circle r="2.500"/></svg></div><b>Plan it first</b>Every feature starts with a clear purpose.</li>
+      <li><div class="art team" aria-hidden="true"><svg viewBox="0 0 280 190"><rect class="faint" x="60" y="26" width="160" height="138" rx="8"/></svg><svg class="p p1" viewBox="0 0 280 190"><rect x="70" y="36" width="140" height="22" rx="4"/></svg><svg class="p p2" viewBox="0 0 280 190"><rect x="70" y="66" width="82" height="88" rx="4"/></svg><svg class="p p3" viewBox="0 0 280 190"><rect x="160" y="66" width="50" height="40" rx="4"/></svg><svg class="p p4" viewBox="0 0 280 190"><rect x="160" y="114" width="50" height="40" rx="4"/></svg><svg class="c c1" viewBox="0 0 280 190"><path d="M0 0L23 11 13 14.500 8.300 24.500Z" style="fill:#ff7a3c;stroke:#060507"/></svg><svg class="c c2" viewBox="0 0 280 190"><path d="M0 0L23 11 13 14.500 8.300 24.500Z" style="fill:#4c9bff;stroke:#060507"/></svg><svg class="c c3" viewBox="0 0 280 190"><path d="M0 0L23 11 13 14.500 8.300 24.500Z" style="fill:#7ee05a;stroke:#060507"/></svg><svg class="c c4" viewBox="0 0 280 190"><path d="M0 0L23 11 13 14.500 8.300 24.500Z" style="fill:#ff8ad0;stroke:#060507"/></svg></div><b>Build it with people</b>Good ideas come out of honest feedback.</li>
+      <li><div class="art pixel" aria-hidden="true"><svg viewBox="0 0 280 190"><path class="grid" d="M60 20V160M70 20V160M80 20V160M90 20V160M100 20V160M110 20V160M120 20V160M130 20V160M140 20V160M150 20V160M160 20V160M170 20V160M180 20V160M190 20V160M200 20V160M210 20V160M220 20V160M60 20H220M60 30H220M60 40H220M60 50H220M60 60H220M60 70H220M60 80H220M60 90H220M60 100H220M60 110H220M60 120H220M60 130H220M60 140H220M60 150H220M60 160H220"/><path class="bits" d="M120 30h9v9h-9zM130 30h9v9h-9zM140 30h9v9h-9zM150 30h9v9h-9zM120 40h9v9h-9zM130 40h9v9h-9zM140 40h9v9h-9zM150 40h9v9h-9zM110 50h9v9h-9zM120 50h9v9h-9zM150 50h9v9h-9zM160 50h9v9h-9zM110 60h9v9h-9zM120 60h9v9h-9zM150 60h9v9h-9zM160 60h9v9h-9zM100 70h9v9h-9zM110 70h9v9h-9zM160 70h9v9h-9zM170 70h9v9h-9zM100 80h9v9h-9zM110 80h9v9h-9zM160 80h9v9h-9zM170 80h9v9h-9zM90 90h9v9h-9zM100 90h9v9h-9zM110 90h9v9h-9zM120 90h9v9h-9zM130 90h9v9h-9zM140 90h9v9h-9zM150 90h9v9h-9zM160 90h9v9h-9zM170 90h9v9h-9zM180 90h9v9h-9zM90 100h9v9h-9zM100 100h9v9h-9zM110 100h9v9h-9zM120 100h9v9h-9zM130 100h9v9h-9zM140 100h9v9h-9zM150 100h9v9h-9zM160 100h9v9h-9zM170 100h9v9h-9zM180 100h9v9h-9zM80 110h9v9h-9zM90 110h9v9h-9zM180 110h9v9h-9zM190 110h9v9h-9zM80 120h9v9h-9zM90 120h9v9h-9zM180 120h9v9h-9zM190 120h9v9h-9zM70 130h9v9h-9zM80 130h9v9h-9zM190 130h9v9h-9zM200 130h9v9h-9z"/></svg><i><span><svg class="near" viewBox="0 0 280 190"><rect width="280" height="190" fill="#0b0709"/><g transform="translate(140 88) scale(1.5) translate(-140 -85)"><path class="crisp" d="M71.4 153.2L114.8 16.8H165.200L208.600 153.200H169.400L160.300 123.400H119.700L110.600 153.200ZM123.200 101.100L140 40.400L156.800 101.100Z"/><path class="hair" d="M71.400 153.200L114.800 16.800H165.200M114.800 6v22M165.200 6v22"/></g></svg></span></i></div><b>Sweat the details</b>From code structure to the last pixel.</li>
+      <li><div class="art climb" aria-hidden="true"><svg class="stairs" viewBox="0 0 280 190"><g class="ink"><path d="M-40 210v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40"/><path d="M-40 210v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40"/><path d="M-40 210v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40"/></g><path class="faint" d="M-40 210v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40v-26h40" transform="translate(16 12)"/></svg><svg class="shade" viewBox="0 0 280 190"><ellipse cx="140" cy="80" rx="13" ry="2.500"/></svg><svg class="ball" viewBox="0 0 280 190"><circle cx="140" cy="68" r="11"/></svg></div><b>Keep learning</b>New tools, refined skills, every project.</li>
+    </ol>
+    <blockquote class="note" data-build="Note"><i class="shine" aria-hidden="true"></i><div class="lid" aria-hidden="true"><svg class="bow" viewBox="0 0 220 112"><defs><linearGradient id="rib" x1="0" y1="0" x2=".7" y2="1"><stop stop-color="#ffb08c"/><stop offset=".45" stop-color="#ff4a1c"/><stop offset="1" stop-color="#a02505"/></linearGradient><linearGradient id="tail" x1="1" y1="0" x2="0" y2="1"><stop stop-color="#8f2005"/><stop offset="1" stop-color="#ff5f2e"/></linearGradient></defs><g><path d="M110 78C92 38 42 6 18 28S42 88 110 78Z" fill="url(#rib)"/><path d="M103 75C86 52 52 28 36 40S58 76 103 75Z" fill="#7a1b04"/><path d="M106 80C96 98 78 107 54 110L66 97 48 88C74 89 90 84 102 74Z" fill="url(#tail)"/></g><g transform="translate(220 0) scale(-1 1)"><path d="M110 78C92 38 42 6 18 28S42 88 110 78Z" fill="url(#rib)"/><path d="M103 75C86 52 52 28 36 40S58 76 103 75Z" fill="#7a1b04"/><path d="M106 80C96 98 78 107 54 110L66 97 48 88C74 89 90 84 102 74Z" fill="url(#tail)"/></g><rect x="96" y="62" width="28" height="28" rx="10" fill="url(#rib)"/></svg></div><p><span>Yesterday is history,</span> <span>tomorrow is a mystery,</span> <strong>but today is a gift.</strong></p><cite>Master Oogway</cite></blockquote>
   </section>
 
   </div>
@@ -326,16 +368,14 @@
 
 <dialog id="zoom" aria-label="Larger picture"><form method="dialog"><button class="btn">Close</button></form><img alt=""><p></p></dialog>
 
-<script src="js/glide.js"></script>
-<script src="js/agents.js"></script>
-<script src="js/portrait.js"></script>
-<script src="js/three.min.js"></script>
-<script src="js/shots.js"></script>
-<script src="js/scene.js"></script>
-<script src="js/hall.js"></script>
-<script src="js/play.js"></script>
-<script src="js/hero.js"></script>
-<script src="js/foot.js"></script>
-<script src="js/main.js"></script>
+<script src="js/glide.js?v=10"></script>
+<script src="js/agents.js?v=10"></script>
+<script src="js/three.min.js?v=10"></script>
+<script src="js/scene.js?v=10"></script>
+<script src="js/hall.js?v=10"></script>
+<script src="js/play.js?v=10"></script>
+<script src="js/hero.js?v=10"></script>
+<script src="js/foot.js?v=10"></script>
+<script src="js/main.js?v=10"></script>
 </body>
 </html>

@@ -33,7 +33,7 @@
       }
     }
     function tick(now) {
-      raf = 0; if (!near || !agents.on) return; const dt = Math.min(0.05, (now - last) / 1000); last = now; time += dt; top = hall.getBoundingClientRect().top;
+      raf = 0; if (!near || !agents.on) return; const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; time += dt; top = hall.getBoundingClientRect().top;
       // Nobody at the mouse: the light wanders by itself.
       if (time - seen > 5) { you.tx = W * (0.5 + 0.4 * Math.sin(time * 0.31)); you.ty = H * (0.5 + 0.36 * Math.sin(time * 0.47 + 1)); }
       const k = 1 - Math.exp(-dt * (time - seen > 5 ? 1.2 : 9)); you.x += (you.tx - you.x) * k; you.y += (you.ty - you.y) * k;

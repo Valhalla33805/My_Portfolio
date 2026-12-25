@@ -1,10 +1,11 @@
 (function main(late) {
   'use strict';
-  window.READY = true;
-  // Let the first frame show before the heavy work starts, so the loader is already moving.
-  if (!late && !document.hidden) { requestAnimationFrame(() => setTimeout(main, 0, true)); return; }
+  if (window.PLAIN) return; // this came too late: the page has opened without its scripts (see index.html)
+  window.READY = true; document.documentElement.classList.remove('wait'); document.querySelector('.me').loading = 'eager';
+  // Let the first frame show before the heavy work starts, so the loader is already moving, and give the fonts a moment.
+  if (!late && !document.hidden) { requestAnimationFrame(() => setTimeout(() => Promise.race([document.fonts ? document.fonts.ready : 0, new Promise(r => setTimeout(r, 400))]).then(() => main(true)))); return; }
   const $ = (s, r) => (r || document).querySelector(s), $$ = (s, r) => [...(r || document).querySelectorAll(s)];
-  const root = document.documentElement, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const root = document.documentElement, calm = matchMedia('(prefers-reduced-motion: reduce)').matches; window.GLIDE.hold();
 
   /* ---------- Stack belt: copy the list once so it loops, and start both together so no gap can open ---------- */
   const belt = $('.belt ul'), copy = belt.cloneNode(true); copy.setAttribute('aria-hidden', 'true'); belt.after(copy);
@@ -24,9 +25,9 @@
   const agents = window.AGENTS.create({ layer: $('.agents'), count, onCount: n => { live.textContent = n; } });
   live.textContent = count;
   // The 3D reel and sea. With reduced motion, or without WebGL, the same projects show as a plain list.
-  const flat = err => { console.error(err); root.classList.remove('three', 'deep'); $('.reel').style.height = ''; };
+  const flat = err => { console.error(err); root.classList.remove('three', 'deep'); root.classList.add('no3d'); $('.reel').style.height = ''; };
   // First, so its shaders build in the background while the rest of the page sets itself up.
-  let scene; if (!calm && window.SCENE) try { scene = window.SCENE.init(agents); } catch (err) { flat(err); }
+  let scene; if (!calm && window.SCENE) try { scene = window.SCENE.init(agents); } catch (err) { flat(err); } if (!scene) root.classList.add('no3d');
   window.PLAY.init(agents, $('.agents')); window.HERO.init(agents); window.FOOT.init(agents); window.HALL.init(agents);
   $$('.items [data-tab]').forEach(a => a.addEventListener('click', () => { const t = $$('[role=tab]')[a.dataset.tab]; if (t.getAttribute('aria-selected') !== 'true') t.click(); }));
   // Light follows the cursor across the glass cards.
@@ -44,7 +45,7 @@
     agents.stop(dock); parts.forEach(p => seen.unobserve(p));
     stop.textContent = 'Start'; stop.setAttribute('aria-pressed', 'true'); dock.classList.add('off'); again.disabled = true; tell();
   }
-  if (calm) { root.classList.add('booted'); halt(); dock.hidden = true; }
+  if (calm) { root.classList.add('booted'); halt(); dock.hidden = true; window.GLIDE.land(); }
   else {
     Promise.resolve(scene).catch(flat).then(() => window.FOOT.boot(window.AGENTS.CREW, () => { agents.enter(); parts.forEach(p => seen.observe(p)); }, () => root.classList.add('booted')));
   }

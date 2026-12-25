@@ -25,6 +25,7 @@
     for (; el && el !== document.body && el !== root; el = el.parentElement) { if (el.tagName === 'DIALOG') return true; if (el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY) && (dy > 0 ? el.scrollTop + el.clientHeight < el.scrollHeight - 1 : el.scrollTop > 0)) return true; } return false;
   }
   if (!calm) addEventListener('wheel', e => {
+    if (!root.classList.contains('booted') && !window.PLAIN) { e.preventDefault(); return; } // the loader is on: the wheel only makes it hurry (js/foot.js)
     if (off() || e.defaultPrevented || e.ctrlKey || e.shiftKey || !e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY) || document.querySelector('dialog[open]') || inner(e.target, e.deltaY)) return;
     e.preventDefault(); if (!raf || trip) { trip = null; at = to = scrollY; }
     to = keep(to + e.deltaY * (e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? innerHeight : 1)); start();
@@ -41,5 +42,12 @@
     const el = a.hash.length > 1 && document.getElementById(a.hash.slice(1)); if (!el) return; e.preventDefault(); history.pushState(null, '', a.hash);
     go(a.hash === '#top' ? 0 : el, () => { if (!el.hasAttribute('tabindex') && !el.matches('a,button,input,textarea')) { el.tabIndex = -1; el.style.outline = 'none'; } el.focus({ preventScroll: true }); });
   });
-  window.GLIDE = { go };
+
+  /* Where the page opens. A reload or the back button returns to the same spot, a link with #section goes there. The browser cannot do
+     it alone: the 3D parts give the page its height after it has loaded. Until the loader is done the page stays at the top, where its film plays. */
+  function note(at) { try { if (at) sessionStorage.place = JSON.stringify(at); return JSON.parse(sessionStorage.place || 'null'); } catch (err) { return null; } } // private window: it opens at the top
+  const how = (performance.getEntriesByType('navigation')[0] || {}).type, was = how !== 'navigate' && note(), part = location.hash.length > 1 && document.getElementById(location.hash.slice(1));
+  const spotTo = was ? was[0] > innerHeight && (() => was[0] / was[1] * limit()) : part && part.id !== 'top' && (() => spot(part));
+  addEventListener('pagehide', () => { if (root.classList.contains('booted')) note([scrollY, Math.max(1, limit())]); });
+  window.GLIDE = { go, due: !!spotTo, hold() { if (scrollY) jump(0); }, land() { history.scrollRestoration = 'auto'; if (spotTo) jump(keep(spotTo())); } };
 })();

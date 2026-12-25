@@ -30,7 +30,7 @@
   function you(layer) {
     if (!matchMedia('(hover: hover) and (pointer: fine)').matches) return;
     const tag = document.createElement('div'); tag.className = 'you'; tag.textContent = 'You'; layer.append(tag);
-    const says = [['.held', 'You, dragging'], ['.deck .shot:not([data-k="0"])', 'Bring forward'], ['.lt,.note', 'Drag me'], ['.gate', 'Attack'], ['.open .scene,.finale .scene', 'Find a way'], ['.scene', 'Spin me'], ['.sort', 'Sort it'], ['.jump button,.turn button', 'Go'], ['.blocks', 'Roll me'], ['.sticker', 'Throw me'], ['.finale a,.nav a,.top', 'Go'], ['.court canvas', 'Smash it'], ['[data-zoom]', 'Enlarge'], ['.live,.items a,.ways a', 'Open']];
+    const says = [['.held', 'You, dragging'], ['.deck .shot:not([data-k="0"])', 'Bring forward'], ['.lt,.note', 'Drag me'], ['.gate', 'Attack'], ['.open .scene,.finale .scene', 'Find a way'], ['.arena:not(.low) .scene', 'Smash it'], ['.scene', 'Spin me'], ['.sort', 'Sort it'], ['.jump button,.turn button', 'Go'], ['.blocks', 'Roll me'], ['.sticker', 'Throw me'], ['.finale a,.nav a,.top', 'Go'], ['.court canvas', 'Smash it'], ['[data-zoom]', 'Enlarge'], ['.live,.items a,.ways a', 'Open']];
     let x = 0, y = 0, tx = 0, ty = 0, raf = 0;
     const step = () => { raf = 0; x += (tx - x) * 0.32; y += (ty - y) * 0.32; tag.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`; if (Math.abs(tx - x) + Math.abs(ty - y) > 0.3) raf = requestAnimationFrame(step); };
     addEventListener('pointermove', e => {
@@ -168,6 +168,7 @@
 
   /* ---------- Badminton: two agents keep a rally going ---------- */
   function court() {
+    if (document.documentElement.classList.contains('three')) return;   // js/arena.js plays it in 3D
     const box = $('.court'), cv = $('canvas', box), g = cv.getContext('2d'), A = agents.crew[Math.min(5, agents.crew.length - 1)], B = agents.crew[3], sheet = () => document.createElement('canvas'), floor = sheet(), net = sheet(), LAMPS = [0.13, 0.37, 0.63, 0.87];
     const score = $('.you-score', box); let W = 0, H = 0, D = 1, raf = 0, last = 0, near = false, rally = 0, mine = 0, flash = 0, pause = 0, mx = -99, my = -99, time = 0, shake = 0, pop = 0, lock = 0; const P = [{ a: A, swing: 9 }, { a: B, swing: 9 }].map(p => (p.c = p.a.el.style.getPropertyValue('--c') || '#fff', p)), trail = [], dust = [], waves = [], snaps = [];
     let f = null;                                              // the shuttle's current flight
@@ -245,6 +246,22 @@
     new IntersectionObserver(l => { near = l[0].isIntersecting; post(); }, { threshold: 0.12 }).observe(box); document.addEventListener('agents', post); new ResizeObserver(size).observe(box); if (document.fonts) document.fonts.ready.then(still);
   }
 
+  /* ---------- The photos hang in the dark: one court lamp follows you, or wanders by itself, and shows them in colour ---------- */
+  function lamp() {
+    const wall = $('.photos'), list = $$('button', wall), beam = document.createElement('i'), bulb = document.createElement('i'); beam.className = 'beam'; bulb.className = 'bulb'; for (const e of [beam, bulb]) e.setAttribute('aria-hidden', 'true'); wall.append(beam, bulb);
+    let x = 0, y = 0, tx = 0, ty = 0, seen = -1e9, near = false, raf = 0, last = 0, time = 0, at = [], W = 1, H = 1;
+    const size = () => { W = wall.clientWidth; H = wall.clientHeight; at = list.map(b => [b.offsetLeft, b.offsetTop]); if (!x) { x = W * 0.2; y = H * 0.45; } };
+    const show = () => { list.forEach((b, i) => { b.style.setProperty('--x', (x - at[i][0]).toFixed(1) + 'px'); b.style.setProperty('--y', (y - at[i][1]).toFixed(1) + 'px'); }); const a = Math.atan2(x - W / 2, y + 170); beam.style.transform = `rotate(${-a}rad) scaleY(${(Math.hypot(x - W / 2, y + 170) / 560).toFixed(3)})`; bulb.style.transform = `rotate(${-a}rad)`; };
+    const step = now => {
+      raf = 0; if (!near || !agents.on) return; const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; time += dt;
+      if (now - seen > 1500) { tx = W * (0.5 + 0.45 * Math.sin(time * 0.45 - 1)); ty = H * (0.45 + 0.24 * Math.sin(time * 0.95)); } const k = 1 - Math.exp(-dt * (now - seen > 1500 ? 2.2 : 9)); x += (tx - x) * k; y += (ty - y) * k; show(); raf = requestAnimationFrame(step);
+    };
+    const go = () => { wall.classList.toggle('lit', near && agents.on); if (near && agents.on && !raf) { last = performance.now(); raf = requestAnimationFrame(step); } };
+    addEventListener('pointermove', e => { if (!near || e.pointerType === 'touch') return; const r = wall.getBoundingClientRect(); if (e.clientY < r.top - 60 || e.clientY > r.bottom + 60) return; tx = e.clientX - r.left; ty = e.clientY - r.top; seen = performance.now(); }, { passive: true });
+    new ResizeObserver(size).observe(wall); size(); show(); document.addEventListener('agents', go);
+    new IntersectionObserver(l => { near = l[0].isIntersecting; if (near) list.forEach(b => b.style.setProperty('--src', `url("${$('img', b).src}")`)); go(); }, { rootMargin: '200px' }).observe(wall);
+  }
+
   /* ---------- A larger picture follows the pointer over the project list ---------- */
   function peek() {
     if (!matchMedia('(hover: hover) and (pointer: fine)').matches) return;
@@ -268,8 +285,10 @@
   window.PLAY = {
     grab, front: null,
     init(a, layer) {
-      agents = a; you(layer); this.front = deck(); ballot(); gate(); builder(); court(); peek(); scrolling();
-      const note = $('.note'), s = { x: 0, y: 0, r: 0 }; grab(note, 'Note', s, () => { note.style.translate = `${s.x}px ${s.y}px`; note.style.rotate = 3 + s.r + 'deg'; });
+      agents = a; you(layer); this.front = deck(); ballot(); gate(); builder(); court(); lamp(); peek(); scrolling();
+    // The little drawings and the gift only move while they can be seen.
+    const eye = new IntersectionObserver(l => l.forEach(e => e.target.classList.toggle('seen', e.isIntersecting)), { rootMargin: '60px' }); for (const e of [$('.ways4'), $('.note')]) eye.observe(e);
+      const note = $('.note'), s = { x: 0, y: 0, r: 0 }; grab(note, 'Note', s, () => { note.style.translate = `${s.x}px ${s.y}px`; note.style.rotate = s.r - 1.5 + 'deg'; });
     }
   };
 })();
